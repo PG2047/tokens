@@ -21,9 +21,13 @@ final class MenuBarModel: ObservableObject {
     // bumps both stamps.
     private var lastTodayScan = Date.distantPast
     private var lastHistoryScan = Date.distantPast
+    // Quota refresh hits the provider APIs (Claude/Codex/Gemini); throttle it so
+    // repeatedly opening the popover doesn't hammer them and flicker quota blank.
+    private var lastQuotaRefresh = Date.distantPast
 
     init() {
         reload()
+        applyDefaultLaunchAtLogin()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -136,11 +140,7 @@ final class MenuBarModel: ObservableObject {
         let cadence = RefreshCadence(
             storedValue: UserDefaults.standard.string(forKey: RefreshCadence.storageKey)
         )
-        // First page wins: quota refreshes immediately on every open (fast, local),
-        // even while a scan runs. Then pick the cheapest scan that's due: a daily
-        // full history scan, otherwise a throttled today-only scan (~2s). With
-        // "Refresh on open = Off" only quota refreshes, never a background scan.
-        refreshQuota { [weak self] in
+        let scanIfDue: @MainActor () -> Void = { [weak self] in
             guard let self, cadence.minimumInterval != nil, !self.isBackgroundScanning else {
                 return
             }
@@ -150,6 +150,16 @@ final class MenuBarModel: ObservableObject {
             } else if now.timeIntervalSince(self.lastTodayScan) > 600 {
                 self.backgroundTodayScan()
             }
+        }
+        // Throttle quota: hitting the provider APIs on every open is what makes
+        // Claude's quota flicker blank when the popover is opened repeatedly. Refresh
+        // at most once a minute; otherwise the cached quota is fresh enough and we
+        // just check whether a scan is due (still cheap, throttled separately).
+        if Date().timeIntervalSince(lastQuotaRefresh) > 60 {
+            lastQuotaRefresh = Date()
+            refreshQuota { scanIfDue() }
+        } else {
+            scanIfDue()
         }
     }
 
@@ -169,6 +179,77 @@ final class MenuBarModel: ObservableObject {
 
     func quit() {
         NSApp.terminate(nil)
+    }
+
+    // MARK: - launch at login (LaunchAgent)
+    //
+    // A LaunchAgent plist works without code signing — unlike SMAppService, which
+    // needs a signed/notarized app (that's how ClaudeBar does it; we can't sign).
+    // launchd reads the plist at login and runs `open -a` to start the app.
+
+    private var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/ci.tokens.menubar.plist")
+    }
+
+    var launchAtLoginEnabled: Bool {
+        FileManager.default.fileExists(atPath: launchAgentURL.path)
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        objectWillChange.send()
+        let url = launchAgentURL
+        if enabled {
+            let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+                <key>Label</key>
+                <string>ci.tokens.menubar</string>
+                <key>ProgramArguments</key>
+                <array>
+                    <string>/usr/bin/open</string>
+                    <string>-a</string>
+                    <string>/Applications/Tokens.app</string>
+                </array>
+                <key>RunAtLoad</key>
+                <true/>
+            </dict>
+            </plist>
+            """
+            do {
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try plist.write(to: url, atomically: true, encoding: .utf8)
+                // Load it now so it's active without needing a re-login.
+                runLaunchctl(["bootstrap", "gui/\(getuid())", url.path])
+            } catch {
+                refreshStatus = "Launch at login failed: \(error.localizedDescription)"
+            }
+        } else {
+            runLaunchctl(["bootout", "gui/\(getuid())/ci.tokens.menubar"])
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// On first launch, default to starting at login. Acts once (tracked in
+    /// UserDefaults) so it never overrides a later choice to turn it off.
+    private func applyDefaultLaunchAtLogin() {
+        let key = "didApplyDefaultLaunchAgent"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        if !launchAtLoginEnabled {
+            setLaunchAtLogin(true)
+        }
+    }
+
+    private nonisolated func runLaunchctl(_ arguments: [String]) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = arguments
+        try? process.run()
+        process.waitUntilExit()
     }
 
     private func runRefresh(

@@ -22,7 +22,9 @@ struct TokensPopoverView: View {
                         onRefreshScan: { model.refreshScan() },
                         onOpenTokensCI: { model.openTokensCI() },
                         onRevealCache: { model.revealCache() },
-                        onQuit: { model.quit() }
+                        onQuit: { model.quit() },
+                        launchAtLoginEnabled: model.launchAtLoginEnabled,
+                        onToggleLaunchAtLogin: { model.setLaunchAtLogin(!model.launchAtLoginEnabled) }
                     )
                 } else {
                     EmptyContent(errorMessage: errorMessage)
@@ -87,6 +89,8 @@ private struct SummaryContent: View {
     let onOpenTokensCI: () -> Void
     let onRevealCache: () -> Void
     let onQuit: () -> Void
+    let launchAtLoginEnabled: Bool
+    let onToggleLaunchAtLogin: () -> Void
 
     @State private var selectedProviderId: String?
     @State private var settingsVisible = false
@@ -135,7 +139,9 @@ private struct SummaryContent: View {
                     refreshStatus: refreshStatus,
                     onOpenTokensCI: onOpenTokensCI,
                     onRevealCache: onRevealCache,
-                    onQuit: onQuit
+                    onQuit: onQuit,
+                    launchAtLoginEnabled: launchAtLoginEnabled,
+                    onToggleLaunchAtLogin: onToggleLaunchAtLogin
                 )
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -1263,6 +1269,8 @@ private struct CompactSettingsPanel: View {
     let onOpenTokensCI: () -> Void
     let onRevealCache: () -> Void
     let onQuit: () -> Void
+    let launchAtLoginEnabled: Bool
+    let onToggleLaunchAtLogin: () -> Void
 
     var body: some View {
         VStack(spacing: 7) {
@@ -1274,6 +1282,12 @@ private struct CompactSettingsPanel: View {
                 )
                 ToolbarIconButton(systemName: "safari", tint: providerColor("codex"), help: "Open tokens.ci", action: onOpenTokensCI)
                 ToolbarIconButton(systemName: "folder", tint: providerColor("openclaw"), help: "Reveal cache", action: onRevealCache)
+                ToolbarIconButton(
+                    systemName: launchAtLoginEnabled ? "bolt.fill" : "bolt.slash",
+                    tint: providerColor("gemini"),
+                    help: launchAtLoginEnabled ? "Launch at login: on" : "Launch at login: off",
+                    action: onToggleLaunchAtLogin
+                )
                 ToolbarIconButton(systemName: "power", tint: providerColor("claude"), help: "Quit", action: onQuit)
             }
             LayoutModeRow(color: providerColor(focus.id))
