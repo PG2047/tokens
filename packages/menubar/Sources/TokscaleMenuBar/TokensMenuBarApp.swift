@@ -5,6 +5,13 @@ import SwiftUI
 struct TokensMenuBarApp: App {
     @StateObject private var model = MenuBarModel()
 
+    init() {
+        // Keep the app out of the Dock without LSUIElement — LSUIElement would also
+        // hide it from Spotlight. .accessory hides the Dock icon yet stays a regular,
+        // Spotlight-findable app, so it can be searched + reopened after Quit.
+        NSApplication.shared.setActivationPolicy(.accessory)
+    }
+
     var body: some Scene {
         MenuBarExtra {
             TokensPopoverView(model: model)

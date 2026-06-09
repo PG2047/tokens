@@ -12,11 +12,26 @@ app_name="Tokens"
 app_dir="$package_dir/.build/$app_name.app"
 contents_dir="$app_dir/Contents"
 macos_dir="$contents_dir/MacOS"
+resources_dir="$contents_dir/Resources"
 
 rm -rf "$app_dir"
-mkdir -p "$macos_dir"
+mkdir -p "$macos_dir" "$resources_dir"
 cp "$package_dir/.build/$config/tokens-menubar" "$macos_dir/tokens-menubar"
 
+# Generate AppIcon.icns from the source PNG into the app bundle, so the repo only
+# carries the small source image (not a ~1.4MB .icns binary).
+iconset="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$iconset"
+icon_src="$package_dir/Resources/AppIcon-source.png"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$icon_src" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z "$((size * 2))" "$((size * 2))" "$icon_src" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$resources_dir/AppIcon.icns"
+
+# Note: no LSUIElement key. The app sets its activation policy to .accessory at
+# launch (see TokensMenuBarApp), which keeps it out of the Dock *and* still lets
+# Spotlight/Finder find it — LSUIElement would hide it from Spotlight entirely.
 cat >"$contents_dir/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,6 +41,8 @@ cat >"$contents_dir/Info.plist" <<'PLIST'
   <string>en</string>
   <key>CFBundleExecutable</key>
   <string>tokens-menubar</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>ci.tokens.menubar</string>
   <key>CFBundleName</key>
@@ -38,8 +55,6 @@ cat >"$contents_dir/Info.plist" <<'PLIST'
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
-  <key>LSUIElement</key>
-  <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
@@ -48,9 +63,9 @@ PLIST
 
 echo "$app_dir"
 
-# Install into /Applications so this menu bar app (no Dock icon) is reachable from
-# Spotlight/Finder and can be reopened after Quit, and so launch-at-login registers
-# a stable path. Skipped when /Applications isn't writable (e.g. CI).
+# Install into /Applications so this menu bar app is reachable from Spotlight/
+# Finder and can be reopened after Quit, and so launch-at-login registers a stable
+# path. Skipped when /Applications isn't writable (e.g. CI).
 install_dir="/Applications/$app_name.app"
 if [ -w /Applications ]; then
   rm -rf "$install_dir"
