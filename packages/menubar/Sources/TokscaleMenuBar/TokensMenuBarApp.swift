@@ -5,6 +5,11 @@ import SwiftUI
 struct TokensMenuBarApp: App {
     @StateObject private var model = MenuBarModel()
 
+    init() {
+        // Menu-bar-only app: keep the status item, stay out of the Dock.
+        NSApplication.shared.setActivationPolicy(.accessory)
+    }
+
     var body: some Scene {
         MenuBarExtra {
             TokensPopoverView(model: model)
