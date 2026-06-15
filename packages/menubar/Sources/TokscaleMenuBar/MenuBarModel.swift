@@ -29,6 +29,11 @@ final class MenuBarModel: ObservableObject {
 
     init() {
         reload()
+        // Land on today's usage right away — don't wait for the first tick or for
+        // the panel to open. Cheap local-only scan, no quota API.
+        if summary != nil {
+            backgroundTodayScan()
+        }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -71,6 +76,18 @@ final class MenuBarModel: ObservableObject {
 
     private func tick() {
         reload()
+        // Keep usage fresh without the panel ever opening: a cheap local today-only
+        // scan (~2s, no quota API) every ~10 min, plus a daily full history scan.
+        // These run regardless of the quota auto-refresh setting below, so today's
+        // figures never silently freeze on yesterday.
+        if !isRefreshing, !isBackgroundScanning {
+            let now = Date()
+            if now.timeIntervalSince(lastHistoryScan) > 86_400 {
+                backgroundFullScan()
+            } else if now.timeIntervalSince(lastTodayScan) > 600 {
+                backgroundTodayScan()
+            }
+        }
         let auto = AutoRefresh(storedValue: UserDefaults.standard.string(forKey: AutoRefresh.storageKey))
         guard !isRefreshing, let interval = auto.interval else {
             return
