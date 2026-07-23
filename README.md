@@ -8,34 +8,27 @@
 
 **Tokens** is a CLI + web leaderboard for monitoring your AI coding token usage and cost. Install the CLI, sign in once, and your usage submits automatically — then see your stats, contribution graph, and rank at **[tokens.ci](https://tokens.ci)**.
 
+> [!IMPORTANT]
+> This fork's `main` branch is a privacy-minimal public-leaderboard build.
+> Install its checksummed GitHub release, not the upstream npm or Homebrew
+> package. The exact submitted fields and unavoidable IP exposure are documented
+> in [PRIVACY.md](./PRIVACY.md).
+
 ## Install
 
-**One-off, any platform (no install — Bun or Node 18+):**
+**macOS Apple Silicon:**
 
 ```sh
-bunx tokens-cli --help            # or: npx tokens-cli --help
-bunx tokens-cli submit            # run a one-shot submit
+gh release download v3.1.0-privacy.1 -R PG2047/tokens \
+  -p tokens -p tokens.sha256
+shasum -a 256 -c tokens.sha256
+install -m 0755 tokens /opt/homebrew/bin/tokens
 ```
 
-**Persistent global install:**
+Verify the exact payload before login or submission:
 
 ```sh
-bun add -g tokens-cli             # or: npm install -g tokens-cli
-tokens --help                     # the package exposes a `tokens` command on PATH
-```
-
-The `tokens-cli` package is a thin launcher that pulls in the matching native binary for your platform (`tokens-cli-<platform>`), so a single install works everywhere and exposes the `tokens` command.
-
-**macOS (Homebrew):**
-
-```sh
-brew install owo-network/brew/tokens
-```
-
-**Linux (one-click — installs the binary and a background service):**
-
-```sh
-curl -fsSL https://s.ee/tokens | bash
+tokens submit --dry-run
 ```
 
 ## Automatic submission
@@ -45,9 +38,9 @@ Sign in once, then let `tokens` submit your usage in the background on an interv
 **macOS:**
 
 ```sh
-tokens login                 # one-time sign in with GitHub
-brew services start tokens   # start the background submitter (and at login)
-tokens status                # verify auth, device, and background service state
+tokens login                         # one-time sign in with GitHub
+tokens autosubmit enable --interval 1d
+tokens autosubmit status
 ```
 
 That's it — your usage now submits automatically. You can also submit once, manually, at any time:
@@ -55,17 +48,6 @@ That's it — your usage now submits automatically. You can also submit once, ma
 ```sh
 tokens submit
 ```
-
-**Linux (systemd, set up by `install.sh`):**
-
-```sh
-tokens login                         # one-time sign in
-systemctl --user start tokens        # start the background submitter
-systemctl --user enable tokens       # start automatically on boot …
-sudo loginctl enable-linger "$USER"  # … even without an active login session
-```
-
-Logs: `journalctl --user -u tokens -f` · Service status: `systemctl --user status tokens` · Local check: `tokens status`
 
 ## Usage
 

@@ -170,7 +170,6 @@ fn build_status_report() -> Result<StatusReport> {
         .source
         .as_ref()
         .map(|source| match source {
-            device::SubmitDeviceSource::Environment => "env",
             device::SubmitDeviceSource::ConfigFile => "config",
         });
     let processes = detect_status_processes();
@@ -190,13 +189,15 @@ fn build_status_report() -> Result<StatusReport> {
         notes.push("Run `tokens login` before starting background submission.".to_string());
     }
     if serve_pids.is_empty() {
-        notes.push("Start background submission with `brew services start tokens`.".to_string());
+        notes.push(
+            "Enable periodic submission with `tokens autosubmit enable --interval 1d`.".to_string(),
+        );
     }
     if !warm_tui_cache_pids.is_empty() {
         notes.push("`warm-tui-cache` is a short-lived helper spawned after submit.".to_string());
     }
     if device_inspection.device.is_none() {
-        notes.push("Device metadata is created on the next non-dry-run submit.".to_string());
+        notes.push("Device metadata is created on the next dry-run or submit.".to_string());
     }
 
     Ok(StatusReport {

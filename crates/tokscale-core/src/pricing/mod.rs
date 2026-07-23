@@ -221,6 +221,22 @@ impl PricingService {
         )
     }
 
+    /// Load the pinned pricing snapshot bundled with the privacy binary.
+    ///
+    /// This never reads a mutable cache or initiates a network request, so a
+    /// fixed source commit always computes the same estimated cost.
+    pub fn load_privacy_snapshot() -> Self {
+        let litellm_data: HashMap<String, ModelPricing> =
+            serde_json::from_str(include_str!("privacy_litellm.json"))
+                .expect("bundled privacy pricing snapshot must be valid");
+        Self::new_with_custom_and_models_dev(
+            CustomPricing::default(),
+            Self::filter_litellm_data(litellm_data),
+            HashMap::new(),
+            HashMap::new(),
+        )
+    }
+
     pub async fn get_or_init() -> Result<Arc<PricingService>, String> {
         PRICING_SERVICE
             .get_or_try_init(|| async { Self::fetch_inner().await.map(Arc::new) })
@@ -331,6 +347,24 @@ mod tests {
             output_cost_per_token: Some(output),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn privacy_snapshot_prices_current_codex_model_without_network() {
+        let service = PricingService::load_privacy_snapshot();
+        let result = service
+            .lookup_with_source("gpt-5.6-sol", None)
+            .expect("pinned snapshot should include gpt-5.6-sol");
+
+        assert_eq!(result.source, "LiteLLM");
+        assert!(result
+            .pricing
+            .input_cost_per_token
+            .is_some_and(|price| price > 0.0));
+        assert!(result
+            .pricing
+            .output_cost_per_token
+            .is_some_and(|price| price > 0.0));
     }
 
     fn custom_service(

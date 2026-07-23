@@ -40,8 +40,6 @@ struct DeviceCodeResponse {
     device_code: String,
     #[serde(rename = "userCode")]
     user_code: String,
-    #[serde(rename = "verificationUrl")]
-    verification_url: String,
     #[serde(rename = "expiresIn")]
     #[allow(dead_code)]
     expires_in: u64,
@@ -129,12 +127,16 @@ pub fn load_credentials() -> Option<Credentials> {
 
 pub fn load_api_token_from_env() -> Option<String> {
     let token = std::env::var(API_TOKEN_ENV_VAR).ok()?;
+    validate_api_token(&token)
+}
+
+fn validate_api_token(token: &str) -> Option<String> {
     let token = token.trim();
-    if token.is_empty() {
-        None
-    } else {
-        Some(token.to_string())
-    }
+    (!token.is_empty()
+        && token.starts_with("tt_")
+        && token.len() <= 512
+        && token.chars().all(|character| character.is_ascii_graphic()))
+    .then(|| token.to_string())
 }
 
 pub fn resolve_api_token() -> Option<ApiTokenAuth> {
@@ -146,10 +148,12 @@ pub fn resolve_api_token() -> Option<ApiTokenAuth> {
         });
     }
 
-    load_credentials().map(|credentials| ApiTokenAuth {
-        token: credentials.token,
-        username: Some(credentials.username),
-        source: ApiTokenSource::StoredCredentials,
+    load_credentials().and_then(|credentials| {
+        validate_api_token(&credentials.token).map(|token| ApiTokenAuth {
+            token,
+            username: Some(credentials.username),
+            source: ApiTokenSource::StoredCredentials,
+        })
     })
 }
 
@@ -164,15 +168,13 @@ pub fn clear_credentials() -> Result<bool> {
 }
 
 pub fn get_api_base_url() -> String {
-    std::env::var("TOKENS_API_URL").unwrap_or_else(|_| "https://tokens.ci".to_string())
+    // This fork targets the public leaderboard only. Do not permit an
+    // environment variable to redirect credentials or usage to another host.
+    "https://tokens.ci".to_string()
 }
 
 fn get_device_name() -> String {
-    let hostname = hostname::get()
-        .ok()
-        .and_then(|h| h.into_string().ok())
-        .unwrap_or_else(|| "unknown".to_string());
-    format!("CLI on {}", hostname)
+    crate::device::PRIVATE_DEVICE_NAME.to_string()
 }
 
 #[cfg(target_os = "linux")]
@@ -241,6 +243,8 @@ pub async fn login() -> Result<()> {
     println!("{}", "  Requesting authorization code...".bright_black());
 
     let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
@@ -257,16 +261,17 @@ pub async fn login() -> Result<()> {
     }
 
     let device_data: DeviceCodeResponse = device_code_response.json().await?;
+    let verification_url = format!("{}/device", base_url);
 
     println!();
     println!("{}", "  Open this URL in your browser:".white());
     let url_display = if std::io::stdout().is_terminal() {
         format!(
             "\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\",
-            device_data.verification_url, device_data.verification_url
+            verification_url, verification_url
         )
     } else {
-        device_data.verification_url.clone()
+        verification_url.clone()
     };
     println!("{}", format!("  {}\n", url_display).cyan());
     println!("{}", "  Enter this code:".white());
@@ -275,7 +280,7 @@ pub async fn login() -> Result<()> {
         format!("  {}", device_data.user_code).green().bold()
     );
 
-    if !open_browser(&device_data.verification_url) {
+    if !open_browser(&verification_url) {
         println!(
             "{}",
             "  Browser auto-open unavailable in this environment. Continue with the URL above.\n"
@@ -363,6 +368,8 @@ pub async fn login_with_token(token: &str) -> Result<()> {
 
     let base_url = get_api_base_url();
     let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
 
@@ -625,14 +632,19 @@ mod tests {
 
     #[test]
     #[serial]
-    fn test_get_api_base_url_custom() {
+    fn test_get_api_base_url_cannot_be_redirected_by_environment() {
         unsafe {
             env::set_var("TOKENS_API_URL", "https://custom.api.url");
         }
-        assert_eq!(get_api_base_url(), "https://custom.api.url");
+        assert_eq!(get_api_base_url(), "https://tokens.ci");
         unsafe {
             env::remove_var("TOKENS_API_URL");
         }
+    }
+
+    #[test]
+    fn test_login_device_name_is_generic() {
+        assert_eq!(get_device_name(), crate::device::PRIVATE_DEVICE_NAME);
     }
 
     #[test]
@@ -916,6 +928,14 @@ mod tests {
     #[serial]
     fn test_load_api_token_from_env_ignores_empty_values() {
         let _token = TestEnvGuard::set("TOKENS_API_TOKEN", "   ");
+
+        assert_eq!(load_api_token_from_env(), None);
+    }
+
+    #[test]
+    #[serial]
+    fn test_load_api_token_from_env_rejects_non_tokens_credentials() {
+        let _token = TestEnvGuard::set("TOKENS_API_TOKEN", "exchange-api-key");
 
         assert_eq!(load_api_token_from_env(), None);
     }

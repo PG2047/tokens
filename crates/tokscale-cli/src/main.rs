@@ -4,7 +4,9 @@ mod claude_diagnostics;
 mod commands;
 mod cursor;
 mod device;
+mod graph_export;
 mod paths;
+mod privacy_submit;
 mod timezone;
 mod trae;
 mod tui;
@@ -774,7 +776,7 @@ fn main() -> Result<()> {
             // defaultClients view filter (which may exclude clients they still want
             // to upload). Pass an explicit empty defaults slice.
             let clients = build_client_filter_with_defaults(clients, &[]);
-            let replacement = resolve_submit_replacement(replace, clients.as_deref(), &date)?;
+            resolve_submit_replacement(replace, clients.as_deref(), &date)?;
             let (since, until) = build_date_filter(&date);
             let year = normalize_year_filter(&date);
             run_submit_command(
@@ -784,7 +786,6 @@ fn main() -> Result<()> {
                 year,
                 dry_run,
                 SubmitMode::Interactive,
-                replacement,
             )
         }
         Some(Commands::Serve { clients, interval }) => {
@@ -3744,15 +3745,6 @@ fn aggregate_model_report_performance(
     performance
 }
 
-/// Format a URL as an OSC 8 clickable hyperlink for supported terminals.
-/// Falls back to plain URL text when stdout is not a terminal.
-fn osc8_link(url: &str) -> String {
-    if std::io::stdout().is_terminal() {
-        format!("\x1b]8;;{}\x1b\\{}\x1b]8;;\x1b\\", url, url)
-    } else {
-        url.to_string()
-    }
-}
 /// Format text as an OSC 8 clickable hyperlink with custom display text.
 /// Falls back to plain display text when stdout is not a terminal.
 fn osc8_link_with_text(url: &str, text: &str) -> String {
@@ -4241,369 +4233,17 @@ fn format_number(n: i32) -> String {
     }
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsTokenBreakdown {
-    input: i64,
-    output: i64,
-    cache_read: i64,
-    cache_write: i64,
-    reasoning: i64,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsSourceContribution {
-    client: String,
-    model_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    provider_id: Option<String>,
-    tokens: TsTokenBreakdown,
-    cost: f64,
-    messages: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    provenance: Option<TsClientContributionProvenance>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsClientContributionProvenance {
-    schema_version: u32,
-    message_count: i32,
-    model_count: u32,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsDailyTotals {
-    tokens: i64,
-    cost: f64,
-    messages: i32,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsDailyContribution {
-    date: String,
-    totals: TsDailyTotals,
-    intensity: u8,
-    token_breakdown: TsTokenBreakdown,
-    clients: Vec<TsSourceContribution>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    active_time_ms: Option<i64>,
-}
-
-#[derive(serde::Serialize)]
-struct DateRange {
-    start: String,
-    end: String,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsYearSummary {
-    year: String,
-    total_tokens: i64,
-    total_cost: f64,
-    range: DateRange,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsDataSummary {
-    total_tokens: i64,
-    total_cost: f64,
-    total_days: i32,
-    active_days: i32,
-    average_per_day: f64,
-    max_cost_in_single_day: f64,
-    clients: Vec<String>,
-    models: Vec<String>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsExportMeta {
-    generated_at: String,
-    version: String,
-    date_range: DateRange,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsSubmitDevice {
-    id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsTimeMetrics {
-    total_active_time_ms: i64,
-    longest_continuous_ms: i64,
-    max_concurrent_sessions: u32,
-    session_count: u32,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsClientManifestCoverage {
-    mode: &'static str,
-    start: String,
-    end: String,
-    missing_data: &'static str,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsClientManifestEntry {
-    client: String,
-    parser_revision: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    coverage: Option<TsClientManifestCoverage>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsClientManifest {
-    schema_version: u32,
-    clients: Vec<TsClientManifestEntry>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SubmitReplacementCoverage {
-    clients: Vec<String>,
-    start: String,
-    end: String,
-}
-
 fn resolve_submit_replacement(
     replace: bool,
-    clients: Option<&[String]>,
-    date: &DateRangeFlags,
-) -> Result<Option<SubmitReplacementCoverage>> {
-    if !replace {
-        return Ok(None);
-    }
-    if date.today || date.yesterday || date.week || date.month || date.year.is_some() {
+    _clients: Option<&[String]>,
+    _date: &DateRangeFlags,
+) -> Result<()> {
+    if replace {
         return Err(anyhow::anyhow!(
-            "--replace only accepts explicit --since and --until bounds; remove --today/--yesterday/--week/--month/--year"
+            "--replace is disabled because authoritative replacement requires client provenance that this privacy fork never uploads"
         ));
     }
-
-    let replacement_clients = clients
-        .filter(|clients| !clients.is_empty())
-        .map(<[String]>::to_vec)
-        .ok_or_else(|| anyhow::anyhow!("--replace requires at least one explicit --client"))?;
-    let start = date
-        .since
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("--replace requires a bounded --since date"))?;
-    let end = date
-        .until
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("--replace requires a bounded --until date"))?;
-    let start_date = chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d")
-        .map_err(|_| anyhow::anyhow!("--replace --since must use YYYY-MM-DD"))?;
-    let end_date = chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d")
-        .map_err(|_| anyhow::anyhow!("--replace --until must use YYYY-MM-DD"))?;
-    if start_date > end_date {
-        return Err(anyhow::anyhow!(
-            "--replace --until must be on or after --since"
-        ));
-    }
-
-    Ok(Some(SubmitReplacementCoverage {
-        clients: replacement_clients,
-        start: start.to_string(),
-        end: end.to_string(),
-    }))
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TsTokenContributionData {
-    meta: TsExportMeta,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    device: Option<TsSubmitDevice>,
-    summary: TsDataSummary,
-    years: Vec<TsYearSummary>,
-    contributions: Vec<TsDailyContribution>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    time_metrics: Option<TsTimeMetrics>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mcp_servers: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_manifest: Option<TsClientManifest>,
-}
-
-fn submit_parser_revision(client: &str) -> u32 {
-    if client == "codex" {
-        2
-    } else {
-        1
-    }
-}
-
-fn build_submit_client_manifest(
-    graph: &tokscale_core::GraphResult,
-    replacement: Option<&SubmitReplacementCoverage>,
-) -> TsClientManifest {
-    use std::collections::{BTreeMap, BTreeSet};
-
-    let mut clients = BTreeSet::new();
-    for day in &graph.contributions {
-        for contribution in &day.clients {
-            clients.insert(contribution.client.clone());
-        }
-    }
-    if let Some(replacement) = replacement {
-        clients.extend(replacement.clients.iter().cloned());
-    }
-
-    let replacement_clients: BTreeMap<&str, &SubmitReplacementCoverage> = replacement
-        .into_iter()
-        .flat_map(|coverage| {
-            coverage
-                .clients
-                .iter()
-                .map(move |client| (client.as_str(), coverage))
-        })
-        .collect();
-
-    TsClientManifest {
-        schema_version: 1,
-        clients: clients
-            .into_iter()
-            .map(|client| {
-                let coverage = replacement_clients.get(client.as_str()).map(|replacement| {
-                    TsClientManifestCoverage {
-                        mode: "full",
-                        start: replacement.start.clone(),
-                        end: replacement.end.clone(),
-                        missing_data: "tombstone",
-                    }
-                });
-                TsClientManifestEntry {
-                    parser_revision: submit_parser_revision(&client),
-                    client,
-                    coverage,
-                }
-            })
-            .collect(),
-    }
-}
-
-fn to_ts_token_contribution_data(
-    graph: &tokscale_core::GraphResult,
-    device: Option<&device::SubmitDevice>,
-    replacement: Option<&SubmitReplacementCoverage>,
-) -> TsTokenContributionData {
-    let include_submit_provenance = device.is_some();
-
-    TsTokenContributionData {
-        meta: TsExportMeta {
-            generated_at: graph.meta.generated_at.clone(),
-            version: graph.meta.version.clone(),
-            date_range: DateRange {
-                start: graph.meta.date_range_start.clone(),
-                end: graph.meta.date_range_end.clone(),
-            },
-        },
-        device: device.map(|d| TsSubmitDevice {
-            id: d.id.clone(),
-            name: d.name.clone(),
-        }),
-        client_manifest: device.map(|_| build_submit_client_manifest(graph, replacement)),
-        summary: TsDataSummary {
-            total_tokens: graph.summary.total_tokens,
-            total_cost: graph.summary.total_cost,
-            total_days: graph.summary.total_days,
-            active_days: graph.summary.active_days,
-            average_per_day: graph.summary.average_per_day,
-            max_cost_in_single_day: graph.summary.max_cost_in_single_day,
-            clients: graph.summary.clients.clone(),
-            models: graph.summary.models.clone(),
-        },
-        years: graph
-            .years
-            .iter()
-            .map(|y| TsYearSummary {
-                year: y.year.clone(),
-                total_tokens: y.total_tokens,
-                total_cost: y.total_cost,
-                range: DateRange {
-                    start: y.range_start.clone(),
-                    end: y.range_end.clone(),
-                },
-            })
-            .collect(),
-        contributions: graph
-            .contributions
-            .iter()
-            .map(|d| TsDailyContribution {
-                date: d.date.clone(),
-                totals: TsDailyTotals {
-                    tokens: d.totals.tokens,
-                    cost: d.totals.cost,
-                    messages: d.totals.messages,
-                },
-                intensity: d.intensity,
-                token_breakdown: TsTokenBreakdown {
-                    input: d.token_breakdown.input,
-                    output: d.token_breakdown.output,
-                    cache_read: d.token_breakdown.cache_read,
-                    cache_write: d.token_breakdown.cache_write,
-                    reasoning: d.token_breakdown.reasoning,
-                },
-                clients: d
-                    .clients
-                    .iter()
-                    .map(|s| TsSourceContribution {
-                        client: s.client.clone(),
-                        model_id: s.model_id.clone(),
-                        provider_id: if s.provider_id.is_empty() {
-                            None
-                        } else {
-                            Some(s.provider_id.clone())
-                        },
-                        tokens: TsTokenBreakdown {
-                            input: s.tokens.input,
-                            output: s.tokens.output,
-                            cache_read: s.tokens.cache_read,
-                            cache_write: s.tokens.cache_write,
-                            reasoning: s.tokens.reasoning,
-                        },
-                        cost: s.cost,
-                        messages: s.messages,
-                        provenance: include_submit_provenance.then(|| {
-                            TsClientContributionProvenance {
-                                schema_version: submit_parser_revision(&s.client),
-                                message_count: s.messages,
-                                model_count: 1,
-                            }
-                        }),
-                    })
-                    .collect(),
-                active_time_ms: d.active_time_ms,
-            })
-            .collect(),
-        time_metrics: graph.time_metrics.as_ref().map(|tm| TsTimeMetrics {
-            total_active_time_ms: tm.total_active_time_ms,
-            longest_continuous_ms: tm.longest_continuous_ms,
-            max_concurrent_sessions: tm.max_concurrent_sessions,
-            session_count: tm.session_count,
-        }),
-        mcp_servers: {
-            let servers = tokscale_core::mcp::discover_mcp_server_names(None);
-            if servers.is_empty() {
-                None
-            } else {
-                Some(servers)
-            }
-        },
-    }
+    Ok(())
 }
 
 fn run_login_command(token: Option<String>) -> Result<()> {
@@ -4689,7 +4329,11 @@ fn run_delete_data_command() -> Result<()> {
     let rt = Runtime::new()?;
 
     let response = rt.block_on(async {
-        reqwest::Client::new()
+        reqwest::Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?
             .delete(format!("{}/api/settings/submitted-data", api_url))
             .header("Authorization", format!("Bearer {}", auth_token.token))
             .send()
@@ -4758,177 +4402,6 @@ fn interpret_delete_submitted_data_response(
             .unwrap_or("Unknown error");
         Err(anyhow::anyhow!("Failed ({}): {}", status, err))
     }
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct StarCache {
-    #[serde(default)]
-    username: String,
-    #[serde(default)]
-    has_starred: bool,
-    #[serde(default)]
-    checked_at: String,
-}
-
-fn star_cache_path() -> Option<PathBuf> {
-    Some(crate::paths::get_config_dir().join("star-cache.json"))
-}
-
-fn legacy_macos_star_cache_path() -> Option<PathBuf> {
-    crate::paths::legacy_macos_config_dir().map(|d| d.join("star-cache.json"))
-}
-
-fn load_star_cache(username: &str) -> Option<StarCache> {
-    // Read the canonical path first; on macOS, fall back once to the
-    // pre-#468 location under `~/Library/Application Support/tokens/`
-    // so existing users don't get re-prompted to star the repo just
-    // because their previous cache lives at the legacy path. The legacy
-    // read is suppressed when `TOKENS_CONFIG_DIR` is set so isolated
-    // profiles stay hermetic.
-    let primary = star_cache_path().and_then(|path| std::fs::read_to_string(path).ok());
-    let content = primary.or_else(|| {
-        legacy_macos_star_cache_path().and_then(|legacy| std::fs::read_to_string(legacy).ok())
-    })?;
-    let cache: StarCache = serde_json::from_str(&content).ok()?;
-    // Must match username and have hasStarred=true
-    if cache.username != username || !cache.has_starred {
-        return None;
-    }
-    Some(cache)
-}
-
-fn save_star_cache(username: &str, has_starred: bool) {
-    // Only cache positive confirmations (matching v1 behavior)
-    if !has_starred {
-        return;
-    }
-    let Some(path) = star_cache_path() else {
-        return;
-    };
-    let now = chrono::Utc::now().to_rfc3339();
-    let cache = StarCache {
-        username: username.to_string(),
-        has_starred,
-        checked_at: now,
-    };
-    if let Ok(content) = serde_json::to_string_pretty(&cache) {
-        if let Some(dir) = path.parent() {
-            if std::fs::create_dir_all(dir).is_err() {
-                return;
-            }
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
-            let tmp_filename = format!(".star-cache.{}.{:x}.tmp", std::process::id(), nanos);
-            let tmp_path = dir.join(tmp_filename);
-
-            let write_result = (|| -> std::io::Result<()> {
-                use std::io::Write;
-                let mut file = std::fs::File::create(&tmp_path)?;
-                file.write_all(content.as_bytes())?;
-                file.sync_all()?;
-                tokscale_core::fs_atomic::replace_file(&tmp_path, &path)
-            })();
-
-            if write_result.is_err() {
-                let _ = std::fs::remove_file(&tmp_path);
-            }
-        }
-    }
-}
-
-fn prompt_star_repo(username: &str) -> Result<()> {
-    use colored::Colorize;
-    use std::io::{self, Write};
-    use std::process::Command;
-
-    // Check local cache first (avoids network call)
-    if load_star_cache(username).is_some() {
-        return Ok(());
-    }
-
-    // Check if gh CLI is available
-    let gh_available = Command::new("gh")
-        .arg("--version")
-        .output()
-        .map(|out| out.status.success())
-        .unwrap_or(false);
-
-    if !gh_available {
-        return Ok(());
-    }
-
-    // Check if user has already starred via gh API
-    // Returns exit 0 (HTTP 204) if starred, non-zero (HTTP 404) if not
-    let already_starred = Command::new("gh")
-        .args(["api", "/user/starred/missuo/tokens"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-
-    if already_starred {
-        save_star_cache(username, true);
-        return Ok(());
-    }
-
-    println!();
-    println!("{}", "  Help us grow! \u{2b50}".cyan());
-    println!(
-        "{}",
-        "  Starring tokens helps others discover the project.".bright_black()
-    );
-    println!(
-        "  {}\n",
-        osc8_link("https://github.com/missuo/tokens").bright_black()
-    );
-    print!(
-        "{}",
-        "  \u{2b50} Would you like to star Tokens? (Y/n): ".white()
-    );
-    io::stdout().flush()?;
-
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    let answer = input.trim().to_lowercase();
-    if answer == "n" || answer == "no" {
-        // Decline: don't cache (will re-prompt next time, matching v1)
-        println!();
-        return Ok(());
-    }
-
-    // Star via gh API (gh repo star is not a valid command)
-    let status = Command::new("gh")
-        .args([
-            "api",
-            "--silent",
-            "--method",
-            "PUT",
-            "/user/starred/missuo/tokens",
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    match status {
-        Ok(s) if s.success() => {
-            println!(
-                "{}",
-                "  \u{2713} Starred! Thank you for your support.\n".green()
-            );
-            save_star_cache(username, true);
-        }
-        _ => {
-            println!(
-                "{}",
-                "  Failed to star via gh CLI. Continuing to submit...\n".yellow()
-            );
-        }
-    }
-
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5103,7 +4576,7 @@ fn run_graph_command(
     emit_cursor_setup_warnings(&cursor_setup_warnings);
 
     let processing_time_ms = start.elapsed().as_millis() as u32;
-    let output_data = to_ts_token_contribution_data(&graph_result, None, None);
+    let output_data = graph_export::build(&graph_result);
     let json_output = if subagents || work_time {
         // Attach opt-in breakdowns as separate top-level keys so the shared
         // contribution-data shape (and therefore the submit payload) stays
@@ -5447,15 +4920,7 @@ fn run_autosubmit_command(subcommand: commands::autosubmit::AutosubmitSubcommand
             };
 
             let (clients, since, until, year) = commands::autosubmit::submit_filters(&settings);
-            match run_submit_command(
-                clients,
-                since,
-                until,
-                year,
-                false,
-                SubmitMode::Autosubmit,
-                None,
-            ) {
+            match run_submit_command(clients, since, until, year, false, SubmitMode::Autosubmit) {
                 Ok(()) => {
                     commands::autosubmit::record_run_success(
                         chrono::Utc::now().timestamp_millis(),
@@ -5512,39 +4977,10 @@ fn run_submit_command(
     year: Option<String>,
     dry_run: bool,
     mode: SubmitMode,
-    replacement: Option<SubmitReplacementCoverage>,
 ) -> Result<()> {
     use colored::Colorize;
-    use std::io::IsTerminal;
     use tokio::runtime::Runtime;
-    use tokscale_core::{generate_graph, GroupBy, ReportOptions};
-
-    let auth_token = match auth::resolve_api_token() {
-        Some(token) => token,
-        None => {
-            if mode == SubmitMode::Autosubmit {
-                return Err(anyhow::anyhow!(
-                    "Autosubmit requires login. Run `tokens login` or set TOKENS_API_TOKEN."
-                ));
-            }
-            eprintln!("\n  {}", "Not logged in.".yellow());
-            eprintln!(
-                "{}",
-                "  Run 'bunx tokens-cli@latest login' or set TOKENS_API_TOKEN.\n".bright_black()
-            );
-            std::process::exit(1);
-        }
-    };
-
-    if mode == SubmitMode::Interactive
-        && auth_token.source == auth::ApiTokenSource::StoredCredentials
-        && std::io::stdin().is_terminal()
-        && std::io::stdout().is_terminal()
-    {
-        if let Some(username) = auth_token.username.as_deref() {
-            let _ = prompt_star_repo(username);
-        }
-    }
+    use tokscale_core::{generate_privacy_graph_report, GroupBy, ReportOptions};
 
     println!("\n  {}\n", "Tokens - Submit Usage Data".cyan());
 
@@ -5557,29 +4993,7 @@ fn run_submit_command(
     let explicit_warp_filter = client_filter_explicitly_requests_warp(&clients);
     let clients = clients.or_else(|| Some(default_submit_clients()));
 
-    let include_cursor = clients
-        .as_ref()
-        .is_none_or(|s| s.iter().any(|src| src == "cursor"));
     let report_home: Option<String> = None;
-    let has_cursor_cache = has_cursor_usage_cache_for_report(&report_home);
-    if include_cursor && cursor::is_cursor_logged_in() {
-        println!("{}", "  Syncing Cursor usage data...".bright_black());
-        let rt_sync = Runtime::new()?;
-        let sync_result = rt_sync.block_on(async { cursor::sync_cursor_cache().await });
-        if sync_result.synced {
-            println!(
-                "{}",
-                format!("  Cursor: {} usage events synced", sync_result.rows).bright_black()
-            );
-        } else if let Some(err) = sync_result.error {
-            if has_cursor_cache {
-                println!(
-                    "{}",
-                    format!("  Cursor sync failed; using cached data: {}", err).yellow()
-                );
-            }
-        }
-    }
     if explicit_cursor_filter || explicit_warp_filter {
         let cursor_setup_warnings = setup_warnings_for_report(&report_home, &clients);
         emit_cursor_setup_warnings(&cursor_setup_warnings);
@@ -5590,7 +5004,7 @@ fn run_submit_command(
     let rt = Runtime::new()?;
     let mut graph_result = rt
         .block_on(async {
-            generate_graph(ReportOptions {
+            generate_privacy_graph_report(ReportOptions {
                 home_dir: None,
                 use_env_roots: true,
                 clients,
@@ -5617,23 +5031,6 @@ fn run_submit_command(
     // left out, so a single legacy charge can't block the whole submission.
     let excluded_rows = exclude_tokenless_cost_contributions(&mut graph_result);
     report_excluded_tokenless_rows(&excluded_rows);
-
-    if let Some(replacement) = replacement.as_ref() {
-        for client in &replacement.clients {
-            let has_contribution = graph_result
-                .contributions
-                .iter()
-                .any(|day| day.clients.iter().any(|entry| &entry.client == client));
-            if !has_contribution {
-                return Err(anyhow::anyhow!(
-                    "--replace found no {} contributions in {} to {}; refusing an unanchored replacement",
-                    client,
-                    replacement.start,
-                    replacement.end
-                ));
-            }
-        }
-    }
 
     println!("{}", "  Data to submit:".white());
     println!(
@@ -5679,21 +5076,43 @@ fn run_submit_command(
         return Ok(());
     }
 
+    let submit_device = device::resolve_submit_device()?;
+    let submit_payload = privacy_submit::build_payload(&graph_result, &submit_device)?;
+
     if dry_run {
+        println!("{}", "  Exact privacy payload (not submitted):".white());
+        println!("{}\n", serde_json::to_string_pretty(&submit_payload)?);
         println!("{}", "  Dry run - not submitting data.\n".yellow());
         return Ok(());
     }
+
+    let auth_token = match auth::resolve_api_token() {
+        Some(token) => token,
+        None => {
+            if mode == SubmitMode::Autosubmit {
+                return Err(anyhow::anyhow!(
+                    "Autosubmit requires login. Run `tokens login` or set TOKENS_API_TOKEN."
+                ));
+            }
+            eprintln!("\n  {}", "Not logged in.".yellow());
+            eprintln!(
+                "{}",
+                "  Run 'tokens login' or set TOKENS_API_TOKEN.\n".bright_black()
+            );
+            std::process::exit(1);
+        }
+    };
 
     println!("{}", "  Submitting to server...".bright_black());
 
     let api_url = auth::get_api_base_url();
 
-    let submit_device = device::resolve_submit_device()?;
-    let submit_payload =
-        to_ts_token_contribution_data(&graph_result, Some(&submit_device), replacement.as_ref());
-
     let response = rt.block_on(async {
-        reqwest::Client::new()
+        reqwest::Client::builder()
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?
             .post(format!("{}/api/submit", api_url))
             .header("Content-Type", "application/json")
             .header("Authorization", format!("Bearer {}", auth_token.token))
@@ -5798,39 +5217,7 @@ fn run_submit_command(
         }
     }
 
-    // Warm the TUI cache so the next `tokens` launch is instant.
-    // Detached subprocess so submit returns to the shell immediately on large
-    // datasets — a full re-scan would otherwise block for tens of seconds.
-    if mode == SubmitMode::Interactive {
-        spawn_warm_tui_cache_detached();
-    }
-
     Ok(())
-}
-
-fn spawn_warm_tui_cache_detached() {
-    use std::process::{Command, Stdio};
-
-    let exe = match std::env::current_exe() {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-
-    let mut cmd = Command::new(exe);
-    cmd.arg("warm-tui-cache")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // New process group so the child is not killed by Ctrl-C in the
-        // parent's shell and survives after submit exits.
-        cmd.process_group(0);
-    }
-
-    let _ = cmd.spawn();
 }
 
 /// Resolve the filter set used by a no-`--client`-flag TUI launch.
@@ -6537,34 +5924,6 @@ mod tests {
             cache_read: 0,
             cache_write: 0,
             reasoning: 0,
-        }
-    }
-
-    fn daily_contribution(
-        date: &str,
-        total_tokens: i64,
-        total_cost: f64,
-        client: &str,
-        model_id: &str,
-    ) -> DailyContribution {
-        DailyContribution {
-            date: date.to_string(),
-            totals: DailyTotals {
-                tokens: total_tokens,
-                cost: total_cost,
-                messages: 1,
-            },
-            intensity: 0,
-            token_breakdown: token_breakdown(total_tokens),
-            clients: vec![ClientContribution {
-                client: client.to_string(),
-                model_id: model_id.to_string(),
-                provider_id: "openai".to_string(),
-                tokens: token_breakdown(total_tokens),
-                cost: total_cost,
-                messages: 1,
-            }],
-            active_time_ms: None,
         }
     }
 
@@ -7855,135 +7214,6 @@ mod tests {
     }
 
     #[test]
-    fn test_submit_payload_includes_device_when_provided() {
-        let graph = graph_result_with_contributions(vec![daily_contribution(
-            "2026-12-31",
-            20,
-            2.50,
-            "codex",
-            "model-b",
-        )]);
-        let device = device::SubmitDevice {
-            id: "dev_test".to_string(),
-            name: Some("Test device".to_string()),
-        };
-
-        let payload = to_ts_token_contribution_data(&graph, Some(&device), None);
-
-        assert_eq!(payload.device.as_ref().unwrap().id, "dev_test");
-        assert_eq!(
-            payload.device.as_ref().unwrap().name.as_deref(),
-            Some("Test device")
-        );
-    }
-
-    #[test]
-    fn test_submit_payload_versions_client_parser_provenance_without_changing_graph_json() {
-        let graph = graph_result_with_contributions(vec![day_with_clients(
-            "2026-12-31",
-            30,
-            vec![
-                client_contribution("codex", "gpt-5.5", "openai", 20, 2.0, 2),
-                client_contribution("claude", "claude-sonnet-4", "anthropic", 10, 1.0, 1),
-            ],
-        )]);
-        let device = device::SubmitDevice {
-            id: "dev_test".to_string(),
-            name: None,
-        };
-
-        let submit_json =
-            serde_json::to_value(to_ts_token_contribution_data(&graph, Some(&device), None))
-                .unwrap();
-        let submit_clients = submit_json["contributions"][0]["clients"]
-            .as_array()
-            .unwrap();
-        let codex = submit_clients
-            .iter()
-            .find(|client| client["client"] == "codex")
-            .unwrap();
-        let claude = submit_clients
-            .iter()
-            .find(|client| client["client"] == "claude")
-            .unwrap();
-
-        assert_eq!(codex["provenance"]["schemaVersion"], 2);
-        assert_eq!(codex["provenance"]["messageCount"], 2);
-        assert_eq!(codex["provenance"]["modelCount"], 1);
-        assert_eq!(claude["provenance"]["schemaVersion"], 1);
-
-        let manifest = &submit_json["clientManifest"];
-        assert_eq!(manifest["schemaVersion"], 1);
-        let manifest_clients = manifest["clients"].as_array().unwrap();
-        let codex_manifest = manifest_clients
-            .iter()
-            .find(|client| client["client"] == "codex")
-            .unwrap();
-        let claude_manifest = manifest_clients
-            .iter()
-            .find(|client| client["client"] == "claude")
-            .unwrap();
-        assert_eq!(codex_manifest["parserRevision"], 2);
-        assert!(codex_manifest.get("coverage").is_none());
-        assert_eq!(claude_manifest["parserRevision"], 1);
-        assert!(claude_manifest.get("coverage").is_none());
-
-        let graph_json =
-            serde_json::to_value(to_ts_token_contribution_data(&graph, None, None)).unwrap();
-        assert!(graph_json.get("clientManifest").is_none());
-        for client in graph_json["contributions"][0]["clients"]
-            .as_array()
-            .unwrap()
-        {
-            assert!(client.get("provenance").is_none());
-        }
-    }
-
-    #[test]
-    fn test_submit_replacement_payload_declares_bounded_tombstone_coverage() {
-        let graph = graph_result_with_contributions(vec![daily_contribution(
-            "2026-07-12",
-            20,
-            2.50,
-            "codex",
-            "gpt-5.5",
-        )]);
-        let device = device::SubmitDevice {
-            id: "dev_test".to_string(),
-            name: None,
-        };
-        let replacement = SubmitReplacementCoverage {
-            clients: vec!["codex".to_string()],
-            start: "2026-04-17".to_string(),
-            end: "2026-07-12".to_string(),
-        };
-
-        let payload = serde_json::to_value(to_ts_token_contribution_data(
-            &graph,
-            Some(&device),
-            Some(&replacement),
-        ))
-        .unwrap();
-
-        assert_eq!(
-            payload["clientManifest"],
-            serde_json::json!({
-                "schemaVersion": 1,
-                "clients": [{
-                    "client": "codex",
-                    "parserRevision": 2,
-                    "coverage": {
-                        "mode": "full",
-                        "start": "2026-04-17",
-                        "end": "2026-07-12",
-                        "missingData": "tombstone"
-                    }
-                }]
-            })
-        );
-    }
-
-    #[test]
     fn test_submit_replace_command_parses_explicit_client_and_bounded_dates() {
         let cli = Cli::try_parse_from([
             "tokens",
@@ -8016,7 +7246,7 @@ mod tests {
     }
 
     #[test]
-    fn test_submit_replacement_requires_explicit_client_and_raw_bounds() {
+    fn test_submit_replacement_is_disabled_for_privacy() {
         let clients = vec!["codex".to_string()];
         let bounded = DateRangeFlags {
             since: Some("2026-04-17".to_string()),
@@ -8024,154 +7254,11 @@ mod tests {
             ..DateRangeFlags::default()
         };
 
-        assert_eq!(
-            resolve_submit_replacement(true, Some(&clients), &bounded).unwrap(),
-            Some(SubmitReplacementCoverage {
-                clients,
-                start: "2026-04-17".to_string(),
-                end: "2026-07-12".to_string(),
-            })
-        );
-        assert!(resolve_submit_replacement(true, None, &bounded)
+        assert!(resolve_submit_replacement(true, Some(&clients), &bounded)
             .unwrap_err()
             .to_string()
-            .contains("explicit --client"));
-
-        let missing_until = DateRangeFlags {
-            since: Some("2026-04-17".to_string()),
-            ..DateRangeFlags::default()
-        };
-        assert!(
-            resolve_submit_replacement(true, Some(&["codex".to_string()]), &missing_until)
-                .unwrap_err()
-                .to_string()
-                .contains("--until")
-        );
-    }
-
-    #[test]
-    fn test_submit_replacement_rejects_partial_scan_filters_and_invalid_ranges() {
-        let clients = ["codex".to_string()];
-        let with_year = DateRangeFlags {
-            since: Some("2025-01-01".to_string()),
-            until: Some("2026-12-31".to_string()),
-            year: Some("2026".to_string()),
-            ..DateRangeFlags::default()
-        };
-        assert!(resolve_submit_replacement(true, Some(&clients), &with_year)
-            .unwrap_err()
-            .to_string()
-            .contains("explicit --since and --until"));
-
-        let with_week = DateRangeFlags {
-            week: true,
-            ..DateRangeFlags::default()
-        };
-        assert!(resolve_submit_replacement(true, Some(&clients), &with_week).is_err());
-
-        let reversed = DateRangeFlags {
-            since: Some("2026-07-12".to_string()),
-            until: Some("2026-04-17".to_string()),
-            ..DateRangeFlags::default()
-        };
-        assert!(resolve_submit_replacement(true, Some(&clients), &reversed)
-            .unwrap_err()
-            .to_string()
-            .contains("on or after"));
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    #[serial_test::serial]
-    fn test_load_star_cache_falls_back_to_legacy_macos_path() {
-        // Existing macOS users have star-cache.json at the pre-#468 path under
-        // `~/Library/Application Support/tokens/`. After upgrade, the read
-        // path moves to `~/.config/tokens/`, so without the legacy fallback
-        // load_star_cache returns None and the user gets re-prompted to star
-        // the repo even though they already starred it.
-        use std::env;
-        let temp = tempfile::TempDir::new().unwrap();
-        let prev_home = env::var_os("HOME");
-        let prev_override = env::var_os("TOKENS_CONFIG_DIR");
-        unsafe {
-            env::set_var("HOME", temp.path());
-            env::remove_var("TOKENS_CONFIG_DIR");
-        }
-
-        let legacy_dir = temp.path().join("Library/Application Support/tokens");
-        std::fs::create_dir_all(&legacy_dir).unwrap();
-        std::fs::write(
-            legacy_dir.join("star-cache.json"),
-            r#"{"username":"junhoyeo","hasStarred":true,"checkedAt":"2025-01-12T03:48:00Z"}"#,
-        )
-        .unwrap();
-
-        let new_path = temp.path().join(".config/tokens/star-cache.json");
-        assert!(!new_path.exists());
-
-        let cache = load_star_cache("junhoyeo");
-        assert!(
-            cache.is_some(),
-            "legacy macOS star-cache.json must satisfy load_star_cache after upgrade"
-        );
-        let cache = cache.unwrap();
-        assert_eq!(cache.username, "junhoyeo");
-        assert!(cache.has_starred);
-
-        unsafe {
-            match prev_home {
-                Some(v) => env::set_var("HOME", v),
-                None => env::remove_var("HOME"),
-            }
-            match prev_override {
-                Some(v) => env::set_var("TOKENS_CONFIG_DIR", v),
-                None => env::remove_var("TOKENS_CONFIG_DIR"),
-            }
-        }
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    #[serial_test::serial]
-    fn test_load_star_cache_skips_legacy_fallback_when_config_dir_overridden() {
-        // Same hermeticity contract as the Settings test: TOKENS_CONFIG_DIR
-        // must isolate the test/CI/sandbox profile from the real user's
-        // legacy macOS star-cache.json.
-        use std::env;
-        let temp = tempfile::TempDir::new().unwrap();
-        let legacy_root = tempfile::TempDir::new().unwrap();
-        let prev_home = env::var_os("HOME");
-        let prev_override = env::var_os("TOKENS_CONFIG_DIR");
-        unsafe {
-            env::set_var("HOME", legacy_root.path());
-            env::set_var("TOKENS_CONFIG_DIR", temp.path());
-        }
-
-        let legacy_dir = legacy_root
-            .path()
-            .join("Library/Application Support/tokens");
-        std::fs::create_dir_all(&legacy_dir).unwrap();
-        std::fs::write(
-            legacy_dir.join("star-cache.json"),
-            r#"{"username":"junhoyeo","hasStarred":true,"checkedAt":"2025-01-12T03:48:00Z"}"#,
-        )
-        .unwrap();
-
-        assert!(
-            load_star_cache("junhoyeo").is_none(),
-            "override must not leak the legacy star-cache hit"
-        );
-
-        unsafe {
-            match prev_home {
-                Some(v) => env::set_var("HOME", v),
-                None => env::remove_var("HOME"),
-            }
-            match prev_override {
-                Some(v) => env::set_var("TOKENS_CONFIG_DIR", v),
-                None => env::remove_var("TOKENS_CONFIG_DIR"),
-            }
-        }
+            .contains("privacy fork"));
+        assert!(resolve_submit_replacement(false, Some(&clients), &bounded).is_ok());
     }
 
     #[test]

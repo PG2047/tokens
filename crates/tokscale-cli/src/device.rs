@@ -5,10 +5,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 const DEVICE_FILE_NAME: &str = "device.json";
-const DEVICE_ID_ENV: &str = "TOKENS_DEVICE_ID";
-const DEVICE_NAME_ENV: &str = "TOKENS_DEVICE_NAME";
-const MAX_DEVICE_ID_LEN: usize = 96;
-const MAX_DEVICE_NAME_LEN: usize = 120;
+pub const PRIVATE_DEVICE_NAME: &str = "Private device";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubmitDevice {
@@ -18,7 +15,6 @@ pub struct SubmitDevice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmitDeviceSource {
-    Environment,
     ConfigFile,
 }
 
@@ -39,19 +35,7 @@ struct StoredDevice {
 }
 
 pub fn resolve_submit_device() -> Result<SubmitDevice> {
-    if let Some(id) = env_value(DEVICE_ID_ENV) {
-        return Ok(SubmitDevice {
-            id: validate_device_id(&id)?,
-            name: env_value(DEVICE_NAME_ENV)
-                .map(|name| validate_device_name(&name))
-                .transpose()?,
-        });
-    }
-
     let path = device_file_path();
-    let name_override = env_value(DEVICE_NAME_ENV)
-        .map(|name| validate_device_name(&name))
-        .transpose()?;
 
     if path.exists() {
         let content = std::fs::read_to_string(&path)
@@ -60,38 +44,26 @@ pub fn resolve_submit_device() -> Result<SubmitDevice> {
             .with_context(|| format!("failed to parse {}", path.display()))?;
         return Ok(SubmitDevice {
             id: validate_device_id(&stored.id)?,
-            name: name_override.or(stored.name),
+            // Never reuse a legacy hostname or a user-provided label.
+            name: Some(PRIVATE_DEVICE_NAME.to_string()),
         });
     }
 
     let stored = StoredDevice {
         id: format!("dev_{}", Uuid::new_v4().simple()),
-        name: name_override,
+        name: None,
         created_at: Utc::now().to_rfc3339(),
     };
     write_stored_device(&path, &stored)?;
 
     Ok(SubmitDevice {
         id: stored.id,
-        name: stored.name,
+        name: Some(PRIVATE_DEVICE_NAME.to_string()),
     })
 }
 
 pub fn inspect_submit_device() -> Result<SubmitDeviceInspection> {
     let path = device_file_path();
-
-    if let Some(id) = env_value(DEVICE_ID_ENV) {
-        return Ok(SubmitDeviceInspection {
-            device: Some(SubmitDevice {
-                id: validate_device_id(&id)?,
-                name: env_value(DEVICE_NAME_ENV)
-                    .map(|name| validate_device_name(&name))
-                    .transpose()?,
-            }),
-            source: Some(SubmitDeviceSource::Environment),
-            path,
-        });
-    }
 
     if !path.exists() {
         return Ok(SubmitDeviceInspection {
@@ -105,25 +77,15 @@ pub fn inspect_submit_device() -> Result<SubmitDeviceInspection> {
         .with_context(|| format!("failed to read {}", path.display()))?;
     let stored: StoredDevice = serde_json::from_str(&content)
         .with_context(|| format!("failed to parse {}", path.display()))?;
-    let name_override = env_value(DEVICE_NAME_ENV)
-        .map(|name| validate_device_name(&name))
-        .transpose()?;
 
     Ok(SubmitDeviceInspection {
         device: Some(SubmitDevice {
             id: validate_device_id(&stored.id)?,
-            name: name_override.or(stored.name),
+            name: Some(PRIVATE_DEVICE_NAME.to_string()),
         }),
         source: Some(SubmitDeviceSource::ConfigFile),
         path,
     })
-}
-
-fn env_value(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
 }
 
 fn device_file_path() -> PathBuf {
@@ -132,40 +94,15 @@ fn device_file_path() -> PathBuf {
 
 fn validate_device_id(id: &str) -> Result<String> {
     let trimmed = id.trim();
-    if trimmed.is_empty() {
-        return Err(anyhow!("{} must not be empty", DEVICE_ID_ENV));
-    }
-    if trimmed.len() > MAX_DEVICE_ID_LEN {
-        return Err(anyhow!(
-            "{} must be at most {} characters",
-            DEVICE_ID_ENV,
-            MAX_DEVICE_ID_LEN
-        ));
-    }
-    if !trimmed
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | ':'))
-    {
-        return Err(anyhow!(
-            "{} may only contain ASCII letters, numbers, '.', '_', '-', or ':'",
-            DEVICE_ID_ENV
-        ));
-    }
-    Ok(trimmed.to_string())
-}
-
-fn validate_device_name(name: &str) -> Result<String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err(anyhow!("{} must not be empty", DEVICE_NAME_ENV));
-    }
-    if trimmed.len() > MAX_DEVICE_NAME_LEN {
-        return Err(anyhow!(
-            "{} must be at most {} characters",
-            DEVICE_NAME_ENV,
-            MAX_DEVICE_NAME_LEN
-        ));
-    }
+    trimmed
+        .strip_prefix("dev_")
+        .filter(|suffix| suffix.len() == 32)
+        .filter(|suffix| {
+            suffix
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        })
+        .ok_or_else(|| anyhow!("stored device id is not an opaque dev_ UUID"))?;
     Ok(trimmed.to_string())
 }
 
@@ -239,7 +176,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn env_device_id_is_used_without_touching_config_file() {
+    fn environment_cannot_override_the_opaque_device() {
         let prev = save_env();
         let _restore = EnvRestore(prev.0, prev.1, prev.2);
         let dir = tempfile::tempdir().unwrap();
@@ -251,9 +188,10 @@ mod tests {
 
         let device = resolve_submit_device().unwrap();
 
-        assert_eq!(device.id, "dev_ci");
-        assert_eq!(device.name.as_deref(), Some("CI runner"));
-        assert!(!dir.path().join("device.json").exists());
+        assert!(device.id.starts_with("dev_"));
+        assert_ne!(device.id, "dev_ci");
+        assert_eq!(device.name.as_deref(), Some(PRIVATE_DEVICE_NAME));
+        assert!(dir.path().join("device.json").exists());
     }
 
     #[test]
@@ -273,6 +211,7 @@ mod tests {
 
         assert!(first.id.starts_with("dev_"));
         assert_eq!(first, second);
+        assert_eq!(first.name.as_deref(), Some(PRIVATE_DEVICE_NAME));
         assert!(dir.path().join("device.json").exists());
     }
 
@@ -298,7 +237,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn inspect_submit_device_reports_env_without_touching_config_file() {
+    fn inspect_submit_device_ignores_environment_overrides() {
         let prev = save_env();
         let _restore = EnvRestore(prev.0, prev.1, prev.2);
         let dir = tempfile::tempdir().unwrap();
@@ -310,10 +249,31 @@ mod tests {
 
         let inspection = inspect_submit_device().unwrap();
 
-        assert_eq!(inspection.source, Some(SubmitDeviceSource::Environment));
-        let device = inspection.device.unwrap();
-        assert_eq!(device.id, "dev_status");
-        assert_eq!(device.name.as_deref(), Some("Status device"));
+        assert_eq!(inspection.source, None);
+        assert!(inspection.device.is_none());
         assert!(!inspection.path.exists());
+    }
+
+    #[test]
+    #[serial]
+    fn legacy_stored_name_is_never_returned() {
+        let prev = save_env();
+        let _restore = EnvRestore(prev.0, prev.1, prev.2);
+        let dir = tempfile::tempdir().unwrap();
+        unsafe {
+            env::set_var("TOKENS_CONFIG_DIR", dir.path());
+            env::remove_var("TOKENS_DEVICE_ID");
+            env::remove_var("TOKENS_DEVICE_NAME");
+        }
+        std::fs::write(
+            dir.path().join("device.json"),
+            r#"{"id":"dev_00000000000000000000000000000000","name":"Leaky-Hostname","createdAt":"2026-01-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+
+        let device = resolve_submit_device().unwrap();
+
+        assert_eq!(device.id, "dev_00000000000000000000000000000000");
+        assert_eq!(device.name.as_deref(), Some(PRIVATE_DEVICE_NAME));
     }
 }

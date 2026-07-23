@@ -2741,6 +2741,15 @@ pub async fn generate_local_graph_report(options: ReportOptions) -> Result<Graph
     generate_graph_with_loaded_pricing(options, pricing.as_deref()).await
 }
 
+/// Generate a graph without any pricing-network requests.
+///
+/// Used by the privacy submit path so its only runtime destination is the
+/// pinned Tokens API. Pricing comes from the bundled, fixed snapshot.
+pub async fn generate_privacy_graph_report(options: ReportOptions) -> Result<GraphResult, String> {
+    let pricing = pricing::PricingService::load_privacy_snapshot();
+    generate_graph_with_loaded_pricing(options, Some(&pricing)).await
+}
+
 fn filter_messages_for_report(
     messages: Vec<UnifiedMessage>,
     options: &ReportOptions,

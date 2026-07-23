@@ -650,16 +650,6 @@ fn write_fireworks_pricing_cache(base: &Path) {
     }
 }
 
-fn write_fake_credentials(base: &Path) {
-    let creds_dir = base.join(".config/tokens");
-    fs::create_dir_all(&creds_dir).unwrap();
-    fs::write(
-        creds_dir.join("credentials.json"),
-        r#"{"token":"fake","username":"testuser","createdAt":"2024-01-01T00:00:00Z"}"#,
-    )
-    .unwrap();
-}
-
 fn write_settings_json(base: &Path, body: &str) {
     let path = settings_json_path(base);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -3416,29 +3406,24 @@ fn test_root_with_group_by() {
 }
 
 #[test]
-fn test_submit_offline_without_pricing_cache_fails() {
+fn test_submit_offline_without_pricing_cache_uses_bundled_snapshot() {
     let tmp = create_temp_fixture_dir_without_pricing_cache();
-    write_fake_credentials(tmp.path());
 
     let output = offline_cmd_with_home(tmp.path())
         .args(["submit", "--client", "opencode", "--dry-run"])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        !output.status.success(),
-        "submit should fail when pricing is unavailable; stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
+        output.status.success(),
+        "privacy submit should use bundled pricing offline; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    // Verify failure is from pricing fetch, not from auth or argument errors
-    assert!(
-        !stderr.contains("Not logged in"),
-        "submit failed due to auth, not pricing: {stderr}"
-    );
-    assert!(
-        stderr.contains("error") || stderr.contains("Error"),
-        "stderr should contain a pricing/network error: {stderr}"
-    );
+    assert!(stdout.contains("\"version\": \"privacy-minimal-v1\""));
+    assert!(stdout.contains("\"client\": \"synthetic\""));
+    assert!(stdout.contains("\"totalCost\": 0.1"));
+    assert!(!stdout.contains("providerId"));
+    assert!(!stdout.contains("mcpServers"));
 }
 // ── gjc client filter tests ────────────────────────────────────────────────
 
