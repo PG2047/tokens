@@ -19,7 +19,7 @@
 **macOS Apple Silicon:**
 
 ```sh
-gh release download v3.1.0-privacy.1 -R PG2047/tokens \
+gh release download v3.1.0-privacy.2 -R PG2047/tokens \
   -p tokens -p tokens.sha256
 shasum -a 256 -c tokens.sha256
 install -m 0755 tokens /opt/homebrew/bin/tokens
@@ -39,7 +39,7 @@ Sign in once, then let `tokens` submit your usage in the background on an interv
 
 ```sh
 tokens login                         # one-time sign in with GitHub
-tokens autosubmit enable --interval 1d
+tokens autosubmit enable --interval 30m
 tokens autosubmit status
 ```
 

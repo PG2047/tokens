@@ -951,7 +951,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_spec_uses_daily_schedule_for_default_interval() {
+    fn windows_spec_uses_minute_schedule_for_default_interval() {
         let spec = render_windows_task_spec(
             Path::new("C:/bin/tokens.exe"),
             &AutosubmitSettings::default(),
@@ -960,10 +960,10 @@ mod tests {
         let args = &spec.install_commands[0].1;
         assert!(args
             .windows(2)
-            .any(|pair| pair[0] == "/SC" && pair[1] == "DAILY"));
+            .any(|pair| pair[0] == "/SC" && pair[1] == "MINUTE"));
         assert!(args
             .windows(2)
-            .any(|pair| pair[0] == "/MO" && pair[1] == "1"));
+            .any(|pair| pair[0] == "/MO" && pair[1] == "30"));
     }
 
     #[test]

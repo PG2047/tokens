@@ -190,7 +190,8 @@ fn build_status_report() -> Result<StatusReport> {
     }
     if serve_pids.is_empty() {
         notes.push(
-            "Enable periodic submission with `tokens autosubmit enable --interval 1d`.".to_string(),
+            "Enable periodic submission with `tokens autosubmit enable --interval 30m`."
+                .to_string(),
         );
     }
     if !warm_tui_cache_pids.is_empty() {
